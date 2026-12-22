@@ -51,16 +51,42 @@
   const pickups = [];
   const particles = [];
   const scenery = [];
+  const tireMarks = [];
+  const dunes = [];
 
   function initScenery() {
     scenery.length = 0;
-    for (let i = 0; i < 36; i++) {
-      scenery.push({
+    dunes.length = 0;
+
+    for (let i = 0; i < 8; i++) {
+      dunes.push({
         x: Math.random() * LOGICAL_WIDTH,
         y: Math.random() * LOGICAL_HEIGHT,
-        size: 10 + Math.random() * 24,
-        type: Math.random() < 0.55 ? "cactus" : "duneRock",
-        side: Math.random() < 0.5 ? "left" : "right",
+        rx: 90 + Math.random() * 110,
+        ry: 36 + Math.random() * 44,
+        rot: (Math.random() - 0.5) * 0.45,
+      });
+    }
+
+    for (let i = 0; i < 48; i++) {
+      const roll = Math.random();
+      let type = "stone";
+      if (roll < 0.36) type = "cactus";
+      else if (roll < 0.52) type = "mountain";
+      else if (roll < 0.72) type = "duneRock";
+
+      const isLeft = Math.random() < 0.5;
+      const edgeBand = type === "mountain" ? 130 : 230;
+      const x = isLeft
+        ? Math.random() * edgeBand
+        : LOGICAL_WIDTH - Math.random() * edgeBand;
+
+      scenery.push({
+        x,
+        y: Math.random() * LOGICAL_HEIGHT,
+        size: type === "mountain" ? 34 + Math.random() * 28 : 10 + Math.random() * 20,
+        type,
+        rot: Math.random() * Math.PI * 2,
       });
     }
   }
@@ -86,6 +112,7 @@
     obstacles.length = 0;
     pickups.length = 0;
     particles.length = 0;
+    tireMarks.length = 0;
     initScenery();
   }
 
@@ -213,6 +240,47 @@
     roadOffset = (roadOffset + worldMove) % 80;
     car.distance += worldMove * 0.04;
 
+    // Leave tire marks from rear wheels
+    if (car.speed > 90) {
+      const cosA = Math.cos(car.angle);
+      const sinA = Math.sin(car.angle);
+      const rearY = 20;
+      const trackHalf = 13;
+      tireMarks.push(
+        {
+          x: car.x - trackHalf * cosA - rearY * sinA,
+          y: car.y - trackHalf * sinA + rearY * cosA,
+          angle: car.angle,
+          alpha: offRoad ? 0.34 : 0.24,
+        },
+        {
+          x: car.x + trackHalf * cosA - rearY * sinA,
+          y: car.y + trackHalf * sinA + rearY * cosA,
+          angle: car.angle,
+          alpha: offRoad ? 0.34 : 0.24,
+        }
+      );
+      if (tireMarks.length > 260) {
+        tireMarks.splice(0, tireMarks.length - 260);
+      }
+    }
+
+    for (let i = tireMarks.length - 1; i >= 0; i--) {
+      tireMarks[i].y += worldMove;
+      tireMarks[i].alpha -= dt * 0.14;
+      if (tireMarks[i].alpha <= 0 || tireMarks[i].y > LOGICAL_HEIGHT + 30) {
+        tireMarks.splice(i, 1);
+      }
+    }
+
+    for (const d of dunes) {
+      d.y += worldMove * 0.72;
+      if (d.y > LOGICAL_HEIGHT + 90) {
+        d.y = -90;
+        d.x = Math.random() * LOGICAL_WIDTH;
+      }
+    }
+
     if (car.distance >= TARGET_DISTANCE) {
       gameState = "victory";
       if (bestTime === null || elapsedTime < bestTime) {
@@ -313,20 +381,44 @@
   }
 
   function drawRoad() {
-    // Desert sand base
+    // Golden desert sand base
     const sandGrad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
-    sandGrad.addColorStop(0, "#e2a45c");
-    sandGrad.addColorStop(1, "#c87d3b");
+    sandGrad.addColorStop(0, "#f2c572");
+    sandGrad.addColorStop(0.5, "#e6ad56");
+    sandGrad.addColorStop(1, "#d49141");
     ctx.fillStyle = sandGrad;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-    // Subtle sand ripples
-    ctx.strokeStyle = "rgba(160, 95, 40, 0.16)";
+    // Sand dunes with sunlit crests and soft shadows
+    for (const d of dunes) {
+      ctx.save();
+      ctx.translate(d.x, d.y);
+      ctx.rotate(d.rot);
+
+      // Dune shadow side (bottom-right)
+      ctx.fillStyle = "rgba(168, 102, 38, 0.22)";
+      ctx.beginPath();
+      ctx.ellipse(10, 10, d.rx, d.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sunlit dune crest
+      const crestGrad = ctx.createLinearGradient(-d.rx, -d.ry, d.rx, d.ry);
+      crestGrad.addColorStop(0, "rgba(255, 224, 150, 0.42)");
+      crestGrad.addColorStop(1, "rgba(220, 155, 75, 0.12)");
+      ctx.fillStyle = crestGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, d.rx, d.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Subtle wind-swept sand ripples
+    ctx.strokeStyle = "rgba(175, 110, 42, 0.15)";
     ctx.lineWidth = 2;
     for (let y = (roadOffset % 80) - 80; y < LOGICAL_HEIGHT; y += 80) {
       ctx.beginPath();
       ctx.moveTo(0, y);
-      ctx.lineTo(LOGICAL_WIDTH, y + 18);
+      ctx.bezierCurveTo(LOGICAL_WIDTH * 0.33, y + 10, LOGICAL_WIDTH * 0.66, y - 6, LOGICAL_WIDTH, y + 14);
       ctx.stroke();
     }
 
@@ -339,8 +431,8 @@
       const b1 = getRoadBounds(y1);
       const b2 = getRoadBounds(y2);
 
-      // Dirt track surface
-      ctx.fillStyle = "#8d5b34";
+      // Compacted desert dirt track
+      ctx.fillStyle = "#9b6438";
       ctx.beginPath();
       ctx.moveTo(b1.left, y1);
       ctx.lineTo(b1.right, y1);
@@ -350,7 +442,7 @@
       ctx.fill();
 
       // Track borders
-      ctx.strokeStyle = "#f4d58d";
+      ctx.strokeStyle = "#f7dda4";
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(b1.left, y1);
@@ -371,23 +463,95 @@
       ctx.lineTo(b2.center, y + 38);
       ctx.stroke();
     }
+
+    // Tire marks
+    for (const tm of tireMarks) {
+      ctx.save();
+      ctx.translate(tm.x, tm.y);
+      ctx.rotate(tm.angle);
+      ctx.fillStyle = `rgba(68, 42, 22, ${tm.alpha.toFixed(3)})`;
+      ctx.fillRect(-3, -6, 6, 12);
+      ctx.restore();
+    }
   }
 
   function drawScenery() {
     for (const item of scenery) {
       ctx.save();
       ctx.translate(item.x, item.y);
-      if (item.type === "cactus") {
-        ctx.fillStyle = "#3a6b35";
+
+      if (item.type === "mountain") {
+        // Directional shadow
+        ctx.fillStyle = "rgba(62, 34, 16, 0.28)";
+        ctx.beginPath();
+        ctx.ellipse(14, 14, item.size * 1.05, item.size * 0.72, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Outer rocky base
+        ctx.fillStyle = "#8f5334";
+        ctx.beginPath();
+        ctx.moveTo(-item.size, item.size * 0.35);
+        ctx.lineTo(-item.size * 0.55, -item.size * 0.65);
+        ctx.lineTo(item.size * 0.25, -item.size * 0.75);
+        ctx.lineTo(item.size, item.size * 0.2);
+        ctx.lineTo(item.size * 0.45, item.size * 0.72);
+        ctx.lineTo(-item.size * 0.6, item.size * 0.68);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sunlit mesa top
+        ctx.fillStyle = "#b56e45";
+        ctx.beginPath();
+        ctx.moveTo(-item.size * 0.45, item.size * 0.12);
+        ctx.lineTo(-item.size * 0.25, -item.size * 0.4);
+        ctx.lineTo(item.size * 0.22, -item.size * 0.42);
+        ctx.lineTo(item.size * 0.46, item.size * 0.08);
+        ctx.lineTo(0, item.size * 0.3);
+        ctx.closePath();
+        ctx.fill();
+      } else if (item.type === "cactus") {
+        // Directional shadow
+        ctx.fillStyle = "rgba(62, 34, 16, 0.28)";
+        ctx.beginPath();
+        ctx.ellipse(8, 8, 12, 6, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#3f7a38";
         ctx.fillRect(-4, -item.size * 0.6, 8, item.size * 1.2);
         ctx.fillRect(-12, -item.size * 0.25, 8, 5);
         ctx.fillRect(-12, -item.size * 0.45, 5, item.size * 0.25);
         ctx.fillRect(4, -item.size * 0.1, 8, 5);
         ctx.fillRect(7, -item.size * 0.35, 5, item.size * 0.3);
+
+        // Sunlit highlight
+        ctx.fillStyle = "#5fa352";
+        ctx.fillRect(-3, -item.size * 0.55, 3, item.size * 1.05);
+      } else if (item.type === "stone") {
+        ctx.rotate(item.rot);
+        ctx.fillStyle = "rgba(62, 34, 16, 0.24)";
+        ctx.beginPath();
+        ctx.ellipse(4, 4, item.size * 0.48, item.size * 0.32, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#7d5940";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, item.size * 0.45, item.size * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
       } else {
+        // Dune rock with shadow
+        ctx.fillStyle = "rgba(62, 34, 16, 0.26)";
+        ctx.beginPath();
+        ctx.ellipse(6, 6, item.size * 0.72, item.size * 0.46, 0, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.fillStyle = "#9e6236";
         ctx.beginPath();
         ctx.ellipse(0, 0, item.size * 0.7, item.size * 0.45, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#be7d4b";
+        ctx.beginPath();
+        ctx.ellipse(-item.size * 0.15, -item.size * 0.1, item.size * 0.35, item.size * 0.2, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
